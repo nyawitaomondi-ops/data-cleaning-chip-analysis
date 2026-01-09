@@ -1,0 +1,173 @@
+---
+title: "chip_simulation_data_cleaning"
+author: "Paul"
+date: "2025-12-18"
+output: html_document
+---
+
+# DATA CLEANING PROCESS
+
+The document cleans transaction and customer data for a chip brand to identify customer purchase trends.
+
+## 1. Load libraries
+
+```{r load libraries}
+library(data.table)
+library(tidyverse)
+library(ggplot2)
+library(stringr)
+```
+
+## 2. Load the original datasets
+
+```{r datasets upload}
+purchase_behavior <- read_csv("QVI_purchase_behaviour.csv")
+transaction_data <- read_csv("QVI_transaction_data1.csv")
+```
+
+## 3. Clean column names
+
+Edit column names for easier interpretation and standardize them to lowercase.
+
+```{r editing column names}
+purchase_behavior_clean <- purchase_behavior %>% 
+  rename(loyalty_card_number = LYLTY_CARD_NBR, customer_type = PREMIUM_CUSTOMER) %>% 
+  rename_with(tolower)
+
+transaction_data_clean <- transaction_data %>% 
+  rename(store_number = STORE_NBR, loyalty_card_number = LYLTY_CARD_NBR, transaction_id = TXN_ID, product_number = PROD_NBR, product_name = PROD_NAME, product_quantity = PROD_QTY) %>% 
+  rename_with(tolower)
+  
+```
+
+## 3. Change Case
+
+Change case for consistency in data presentation in the dataset.
+
+```{r Change Case}
+# Change case for purchase behavior dataset from UPPERCASE to Title Case
+purchase_behavior_clean$lifestage <- str_to_title(purchase_behavior_clean$lifestage)
+```
+
+## 5. Edit data types
+
+Change data types to enable easier data analysis.
+
+```{r edit data types}
+# Change lifestage and premium customer to factor data type for purchase behavior data sets. 
+purchase_behavior_clean <- purchase_behavior_clean %>% 
+  mutate(across(c(lifestage, customer_type), as.factor))
+
+# change data type in the date column to date data types.
+transaction_data_clean <- transaction_data_clean %>% mutate(date = as.Date(date, origin = "1899-12-30"))
+```
+
+## 6. Determine whether the product names are all chips
+
+Ensure all data is related to chips, which is the product of interest.
+
+```{r find and remove non-chips products}
+# Sample the product names
+product_names <- head(unique(transaction_data_clean$product_name), 20)
+print(product_names)
+
+# There are some salsa products, which are erroneously included. 
+
+# How many times does salsa appear in the dataset?
+salsa_count <- sum(grepl("salsa", transaction_data_clean$product_name, ignore.case = TRUE))
+print(paste("The word 'salsa' appears", salsa_count, "times in product names."))
+
+# Remove Salsa Products
+
+# Convert your dataframe to a data.table
+transaction_data_clean <- as.data.table(transaction_data_clean)
+
+# Remove Salsa Products 
+transaction_data_clean[, SALSA := grepl("salsa", tolower(product_name))]
+transaction_data_clean <- transaction_data_clean[SALSA == FALSE, ][, SALSA := NULL]
+```
+
+## 7. Summarize the datasets
+
+View summary statistics to determine whether there are any outliers.
+
+```{r dataset summary statistics}
+summarise(transaction_data_clean)
+summarise(purchase_behavior_clean)
+```
+
+## 8. Investigate outliers
+
+Outliers have been identified which should be further looked into.
+
+```{r transaction dataset_outliers}
+# View the outliers
+transaction_data_clean %>% arrange(desc(product_quantity)) %>% head(10)
+
+# There's a client who's has bought over 200 packets in one transaction. 
+
+# Consider other transactions that may be done by the same client
+transaction_data_clean %>% filter(loyalty_card_number==226000)
+
+# It seems the client is a commercial client, hence not applicable; remove outlier
+transaction_data_clean <- transaction_data_clean %>% filter(loyalty_card_number !=226000)
+
+# Remove commercial client from purchase_behavior dataset
+purchase_behavior_clean <- purchase_behavior_clean %>% filter(loyalty_card_number !=226000)
+```
+
+## 9. Search for missing data
+
+Missing data may lead to inaccurate analysis results.
+
+```{r search for the missing date}
+# Create a summary of transaction count by date 
+transaction_by_date <- transaction_data_clean %>% 
+  group_by(date) %>% 
+  summarise(transaction_count = n()) %>% 
+  arrange(date)
+
+# There are 364 observations, which means there's a day in which there are no transactions. To find the missing date:
+
+missing_date <- seq(min(transaction_data_clean$date), 
+                    max(transaction_data_clean$date), 
+                    by = "day")[!seq(min(transaction_data_clean$date), 
+                                     max(transaction_data_clean$date), 
+                                     by = "day") %in% transaction_data_clean$date]
+
+print(missing_date)
+
+#The missing date is 25th Dec, which is a holiday and explains the lack of transactions.
+```
+
+## 10. Create a column with the package size
+
+Package size data could offer additional insight into customer behavior.
+
+```{r package size column}
+
+transaction_data_clean <- transaction_data_clean %>%
+  mutate(
+    pack_size_g = str_extract(product_name, "\\d+"))
+```
+
+## 11. Check to see if all customer details from transaction dataset are available in purchase behavior dataset
+
+```{r Customer Details Check}
+# Create a TRUE/FALSE check for each transaction card
+card_check <- unique(transaction_data_clean$loyalty_card_number) %in% 
+  unique(purchase_behavior_clean$loyalty_card_number)
+
+# Count how many are missing
+missing_count <- sum(!card_check)
+cat("Cards missing from purchase behavior:", missing_count, "\n")
+
+# See which specific cards are missing (if any)
+if(missing_count > 0) {
+  missing_cards <- unique(transaction_data_clean$loyalty_card_number)[!card_check]
+  print("Missing loyalty card numbers:")
+  print(missing_cards)
+}
+
+# All customers in transaction data have their details in the purchase behavior dataset.
+```
