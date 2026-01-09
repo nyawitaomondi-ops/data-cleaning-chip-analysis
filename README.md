@@ -1,4 +1,4 @@
-# Data Cleaning & for Chip Brand Transactions
+# Data Cleaning & for Chip Brand Transactions Data
 
 A reproducible R Markdown workflow to clean and prepare transaction and customer data for analysis.
 
